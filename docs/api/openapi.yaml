@@ -1,0 +1,714 @@
+openapi: 3.0.3
+info:
+  title: API del servicio de postulaciones del SSDC distribuido
+  version: 1.0.0
+  description: |
+    Contrato del microservicio `postulaciones` del Sistema de Selección Docente y Convocatorias (SSDC)
+    de la UTEQ. Atiende el envío de la hoja de vida en PDF, el listado de postulaciones y la consulta
+    del estado de cada una.
+
+    **Relación con otros servicios.** Consulta a `convocatorias` al crear una postulación y avisa a
+    `notificaciones` cuando cambia el estado. `evaluacion` lee las postulaciones desde este mismo API.
+
+    **Autenticación.** Todas las rutas exigen un token JWT en la cabecera `Authorization: Bearer <token>`.
+    El token trae el rol del usuario en el campo `rol`: `POSTULANTE`, `EVALUADOR` (Decano o Coordinadora)
+    o `ADMINISTRADOR`.
+
+    **Paginación.** Los listados reciben `pagina` (desde 1) y `tamanio` (de 1 a 100, por defecto 20).
+
+    **Errores.** Toda respuesta de error usa el esquema `Error`, igual en todas las rutas.
+servers:
+  - url: http://localhost:8083
+    description: Servidor local de desarrollo
+tags:
+  - name: Postulaciones
+    description: Envío, consulta y seguimiento de las postulaciones docentes
+paths:
+  /api/v1/postulaciones:
+    post:
+      tags: [Postulaciones]
+      summary: Enviar una postulación con su hoja de vida en PDF
+      description: |
+        Crea la postulación del usuario autenticado a una convocatoria y guarda su hoja de vida.
+        La postulación nace en estado `recibida` y la respuesta incluye la fecha de envío. Antes de guardar,
+        consulta al servicio `convocatorias` que la convocatoria exista y esté publicada; si no, responde 404.
+        Solo el rol `POSTULANTE` puede usar esta ruta.
+      operationId: crearPostulacion
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PostulacionCrear'
+            encoding:
+              archivo:
+                contentType: application/pdf
+      responses:
+        '201':
+          description: Postulación creada y hoja de vida almacenada
+          headers:
+            Location:
+              description: URL de la postulación creada
+              schema:
+                type: string
+                example: /api/v1/postulaciones/1042
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Postulacion'
+              example:
+                id: 1042
+                convocatoriaId: 7
+                postulante:
+                  id: 318
+                  nombreCompleto: Marcela Andrade Zambrano
+                  correo: marcela.andrade@example.com
+                tituloCuartoNivel: Magíster en Ingeniería de Software
+                aniosExperienciaDocente: 6
+                estado: recibida
+                fechaEnvio: '2026-12-02T10:15:30-05:00'
+                hojaDeVida:
+                  nombreArchivo: hoja_de_vida_andrade.pdf
+                  tamanioBytes: 482311
+                  urlDescarga: https://storage.example.com/postulaciones/1042/hoja_de_vida_andrade.pdf?token=abc123
+                  venceEn: '2026-12-02T11:15:30-05:00'
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '500':
+          $ref: '#/components/responses/ErrorInterno'
+    get:
+      tags: [Postulaciones]
+      summary: Listar las postulaciones
+      description: |
+        Devuelve una página de postulaciones ordenadas de la más reciente a la más antigua.
+        Los roles `EVALUADOR` y `ADMINISTRADOR` ven todas; el `POSTULANTE` ve solo las suyas.
+      operationId: listarPostulaciones
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+        - name: convocatoriaId
+          in: query
+          description: Filtra por convocatoria
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          example: 7
+        - name: estado
+          in: query
+          description: Filtra por estado de la postulación
+          schema:
+            $ref: '#/components/schemas/EstadoPostulacion'
+          example: recibida
+      responses:
+        '200':
+          description: Página de postulaciones
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaPostulaciones'
+              example:
+                contenido:
+                  - id: 1042
+                    convocatoriaId: 7
+                    postulante:
+                      id: 318
+                      nombreCompleto: Marcela Andrade Zambrano
+                      correo: marcela.andrade@example.com
+                    tituloCuartoNivel: Magíster en Ingeniería de Software
+                    aniosExperienciaDocente: 6
+                    estado: recibida
+                    fechaEnvio: '2026-12-02T10:15:30-05:00'
+                    hojaDeVida:
+                      nombreArchivo: hoja_de_vida_andrade.pdf
+                      tamanioBytes: 482311
+                      urlDescarga: https://storage.example.com/postulaciones/1042/hoja_de_vida_andrade.pdf?token=abc123
+                      venceEn: '2026-12-02T11:15:30-05:00'
+                pagina: 1
+                tamanio: 20
+                totalElementos: 1
+                totalPaginas: 1
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '500':
+          $ref: '#/components/responses/ErrorInterno'
+  /api/v1/postulaciones/{id}:
+    get:
+      tags: [Postulaciones]
+      summary: Consultar una postulación por su identificador
+      description: |
+        Devuelve la postulación con su estado actual y la URL temporal para abrir la hoja de vida.
+        El `POSTULANTE` solo puede consultar una postulación propia.
+      operationId: obtenerPostulacion
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PostulacionId'
+      responses:
+        '200':
+          description: Postulación encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Postulacion'
+              example:
+                id: 1042
+                convocatoriaId: 7
+                postulante:
+                  id: 318
+                  nombreCompleto: Marcela Andrade Zambrano
+                  correo: marcela.andrade@example.com
+                tituloCuartoNivel: Magíster en Ingeniería de Software
+                aniosExperienciaDocente: 6
+                estado: en_revision
+                fechaEnvio: '2026-12-02T10:15:30-05:00'
+                hojaDeVida:
+                  nombreArchivo: hoja_de_vida_andrade.pdf
+                  tamanioBytes: 482311
+                  urlDescarga: https://storage.example.com/postulaciones/1042/hoja_de_vida_andrade.pdf?token=abc123
+                  venceEn: '2026-12-02T11:15:30-05:00'
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '500':
+          $ref: '#/components/responses/ErrorInterno'
+  /api/v1/postulaciones/{id}/estado:
+    put:
+      tags: [Postulaciones]
+      summary: Cambiar el estado de una postulación
+      description: |
+        Reemplaza el estado de la postulación y registra el cambio en su historial con el estado anterior, el nuevo,
+        la fecha, el responsable y el motivo. Después avisa al servicio `notificaciones` por HTTP con un máximo de
+        2 segundos de espera; si no responde, el cambio queda guardado y la respuesta lo indica.
+        Solo el rol `EVALUADOR` puede usar esta ruta. Los estados se recorren en orden:
+        `recibida`, `en_revision`, `llamada_a_entrevista`, `evaluada`, `enviada_a_autoridades`.
+      operationId: cambiarEstadoPostulacion
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PostulacionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CambioEstado'
+            example:
+              estado: en_revision
+              motivo: Documentación completa, pasa a revisión de la matriz
+      responses:
+        '200':
+          description: Estado actualizado. El campo `notificacion` indica si el aviso al postulante salió
+            (`enviada`) o quedó por reintentar (`pendiente`); el cambio de estado se guarda en ambos casos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultadoCambioEstado'
+              example:
+                postulacion:
+                  id: 1042
+                  convocatoriaId: 7
+                  postulante:
+                    id: 318
+                    nombreCompleto: Marcela Andrade Zambrano
+                    correo: marcela.andrade@example.com
+                  tituloCuartoNivel: Magíster en Ingeniería de Software
+                  aniosExperienciaDocente: 6
+                  estado: en_revision
+                  fechaEnvio: '2026-12-02T10:15:30-05:00'
+                  hojaDeVida:
+                    nombreArchivo: hoja_de_vida_andrade.pdf
+                    tamanioBytes: 482311
+                    urlDescarga: https://storage.example.com/postulaciones/1042/hoja_de_vida_andrade.pdf?token=abc123
+                    venceEn: '2026-12-02T11:15:30-05:00'
+                notificacion: enviada
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '409':
+          $ref: '#/components/responses/Conflicto'
+        '500':
+          $ref: '#/components/responses/ErrorInterno'
+  /api/v1/postulaciones/{id}/historial:
+    get:
+      tags: [Postulaciones]
+      summary: Listar el historial de estados de una postulación
+      description: |
+        Devuelve, de la más reciente a la más antigua, cada cambio de estado con su fecha.
+        El `POSTULANTE` solo puede consultar el historial de una postulación propia.
+      operationId: listarHistorialPostulacion
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PostulacionId'
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página del historial
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginaHistorial'
+              example:
+                contenido:
+                  - estadoAnterior: recibida
+                    estado: en_revision
+                    fecha: '2026-12-03T09:40:00-05:00'
+                    responsable: Coordinación de la carrera
+                    motivo: Documentación completa, pasa a revisión de la matriz
+                  - estadoAnterior: null
+                    estado: recibida
+                    fecha: '2026-12-02T10:15:30-05:00'
+                    responsable: Sistema
+                    motivo: null
+                pagina: 1
+                tamanio: 20
+                totalElementos: 2
+                totalPaginas: 1
+        '400':
+          $ref: '#/components/responses/SolicitudInvalida'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+        '500':
+          $ref: '#/components/responses/ErrorInterno'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token JWT emitido al iniciar sesión, enviado como `Authorization Bearer`.
+  parameters:
+    PostulacionId:
+      name: id
+      in: path
+      required: true
+      description: Identificador de la postulación
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      example: 1042
+    Pagina:
+      name: pagina
+      in: query
+      description: Número de página, empezando en 1
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+      example: 1
+    Tamanio:
+      name: tamanio
+      in: query
+      description: Cantidad de elementos por página
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+      example: 20
+  responses:
+    SolicitudInvalida:
+      description: La solicitud tiene datos inválidos o faltantes
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            codigo: SOLICITUD_INVALIDA
+            mensaje: La solicitud tiene datos inválidos
+            estado: 400
+            ruta: /api/v1/postulaciones
+            fecha: '2026-12-02T10:15:30-05:00'
+            detalles:
+              - campo: archivo
+                motivo: Solo se aceptan archivos PDF de hasta 5 MB
+    NoAutenticado:
+      description: Falta el token o no es válido
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            codigo: NO_AUTENTICADO
+            mensaje: El token falta, venció o no es válido
+            estado: 401
+            ruta: /api/v1/postulaciones
+            fecha: '2026-12-02T10:15:30-05:00'
+            detalles: []
+    SinPermiso:
+      description: El rol del usuario no permite esta operación
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            codigo: SIN_PERMISO
+            mensaje: El rol POSTULANTE no puede cambiar el estado de una postulación
+            estado: 403
+            ruta: /api/v1/postulaciones/1042/estado
+            fecha: '2026-12-02T10:15:30-05:00'
+            detalles: []
+    NoEncontrado:
+      description: El recurso solicitado no existe
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            codigo: NO_ENCONTRADO
+            mensaje: No existe la postulación con id 9999
+            estado: 404
+            ruta: /api/v1/postulaciones/9999
+            fecha: '2026-12-02T10:15:30-05:00'
+            detalles: []
+    Conflicto:
+      description: La operación choca con el estado actual del recurso
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            codigo: CONFLICTO
+            mensaje: El usuario ya tiene una postulación en la convocatoria 7
+            estado: 409
+            ruta: /api/v1/postulaciones
+            fecha: '2026-12-02T10:15:30-05:00'
+            detalles: []
+    ErrorInterno:
+      description: Error inesperado del servicio
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            codigo: ERROR_INTERNO
+            mensaje: El servicio no pudo completar la operación
+            estado: 500
+            ruta: /api/v1/postulaciones
+            fecha: '2026-12-02T10:15:30-05:00'
+            detalles: []
+  schemas:
+    EstadoPostulacion:
+      type: string
+      description: Etapa en la que se encuentra la postulación
+      enum:
+        - recibida
+        - en_revision
+        - llamada_a_entrevista
+        - evaluada
+        - enviada_a_autoridades
+      example: recibida
+    PostulacionCrear:
+      type: object
+      required:
+        - convocatoriaId
+        - correoContacto
+        - tituloCuartoNivel
+        - aniosExperienciaDocente
+        - archivo
+      properties:
+        convocatoriaId:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Convocatoria a la que se postula
+          example: 7
+        correoContacto:
+          type: string
+          format: email
+          description: Correo donde el postulante recibe avisos
+          example: marcela.andrade@example.com
+        tituloCuartoNivel:
+          type: string
+          minLength: 3
+          maxLength: 150
+          description: Título de cuarto nivel que declara el postulante
+          example: Magíster en Ingeniería de Software
+        aniosExperienciaDocente:
+          type: integer
+          minimum: 0
+          maximum: 60
+          description: Años de experiencia docente que declara el postulante
+          example: 6
+        archivo:
+          type: string
+          format: binary
+          description: Hoja de vida en PDF, de hasta 5 MB
+    DocumentoPdf:
+      type: object
+      required:
+        - nombreArchivo
+        - tamanioBytes
+        - urlDescarga
+        - venceEn
+      properties:
+        nombreArchivo:
+          type: string
+          example: hoja_de_vida_andrade.pdf
+        tamanioBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 482311
+        urlDescarga:
+          type: string
+          format: uri
+          description: URL temporal para abrir el PDF
+          example: https://storage.example.com/postulaciones/1042/hoja_de_vida_andrade.pdf?token=abc123
+        venceEn:
+          type: string
+          format: date-time
+          description: Momento en que la URL deja de funcionar
+          example: '2026-12-02T11:15:30-05:00'
+    PostulanteResumen:
+      type: object
+      required:
+        - id
+        - nombreCompleto
+        - correo
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 318
+        nombreCompleto:
+          type: string
+          example: Marcela Andrade Zambrano
+        correo:
+          type: string
+          format: email
+          example: marcela.andrade@example.com
+    Postulacion:
+      type: object
+      required:
+        - id
+        - convocatoriaId
+        - postulante
+        - tituloCuartoNivel
+        - aniosExperienciaDocente
+        - estado
+        - fechaEnvio
+        - hojaDeVida
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1042
+        convocatoriaId:
+          type: integer
+          format: int64
+          example: 7
+        postulante:
+          $ref: '#/components/schemas/PostulanteResumen'
+        tituloCuartoNivel:
+          type: string
+          example: Magíster en Ingeniería de Software
+        aniosExperienciaDocente:
+          type: integer
+          minimum: 0
+          example: 6
+        estado:
+          $ref: '#/components/schemas/EstadoPostulacion'
+        fechaEnvio:
+          type: string
+          format: date-time
+          example: '2026-12-02T10:15:30-05:00'
+        hojaDeVida:
+          $ref: '#/components/schemas/DocumentoPdf'
+    PaginaPostulaciones:
+      type: object
+      required:
+        - contenido
+        - pagina
+        - tamanio
+        - totalElementos
+        - totalPaginas
+      properties:
+        contenido:
+          type: array
+          items:
+            $ref: '#/components/schemas/Postulacion'
+        pagina:
+          type: integer
+          minimum: 1
+          example: 1
+        tamanio:
+          type: integer
+          minimum: 1
+          example: 20
+        totalElementos:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 1
+        totalPaginas:
+          type: integer
+          minimum: 0
+          example: 1
+    CambioEstado:
+      type: object
+      required:
+        - estado
+      properties:
+        estado:
+          $ref: '#/components/schemas/EstadoPostulacion'
+        motivo:
+          type: string
+          maxLength: 300
+          description: Razón del cambio, opcional
+          example: Documentación completa, pasa a revisión de la matriz
+    ResultadoCambioEstado:
+      type: object
+      required:
+        - postulacion
+        - notificacion
+      properties:
+        postulacion:
+          $ref: '#/components/schemas/Postulacion'
+        notificacion:
+          type: string
+          enum: [enviada, pendiente]
+          description: Resultado del aviso al servicio `notificaciones`
+          example: enviada
+    EntradaHistorial:
+      type: object
+      required:
+        - estado
+        - fecha
+        - responsable
+      properties:
+        estadoAnterior:
+          type: string
+          nullable: true
+          enum: [recibida, en_revision, llamada_a_entrevista, evaluada, enviada_a_autoridades, null]
+          description: Estado previo al cambio; nulo en el envío inicial
+          example: recibida
+        estado:
+          $ref: '#/components/schemas/EstadoPostulacion'
+        fecha:
+          type: string
+          format: date-time
+          example: '2026-12-03T09:40:00-05:00'
+        responsable:
+          type: string
+          description: Quién hizo el cambio; `Sistema` en el envío inicial
+          example: Coordinación de la carrera
+        motivo:
+          type: string
+          nullable: true
+          example: Documentación completa, pasa a revisión de la matriz
+    PaginaHistorial:
+      type: object
+      required:
+        - contenido
+        - pagina
+        - tamanio
+        - totalElementos
+        - totalPaginas
+      properties:
+        contenido:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntradaHistorial'
+        pagina:
+          type: integer
+          minimum: 1
+          example: 1
+        tamanio:
+          type: integer
+          minimum: 1
+          example: 20
+        totalElementos:
+          type: integer
+          format: int64
+          minimum: 0
+          example: 2
+        totalPaginas:
+          type: integer
+          minimum: 0
+          example: 1
+    DetalleError:
+      type: object
+      required:
+        - campo
+        - motivo
+      properties:
+        campo:
+          type: string
+          example: archivo
+        motivo:
+          type: string
+          example: Solo se aceptan archivos PDF de hasta 5 MB
+    Error:
+      type: object
+      description: Formato único de error para todas las rutas
+      required:
+        - codigo
+        - mensaje
+        - estado
+        - ruta
+        - fecha
+        - detalles
+      properties:
+        codigo:
+          type: string
+          description: Identificador estable del tipo de error
+          example: NO_ENCONTRADO
+        mensaje:
+          type: string
+          description: Explicación legible del error
+          example: No existe la postulación con id 9999
+        estado:
+          type: integer
+          minimum: 400
+          maximum: 599
+          description: Código de estado HTTP de la respuesta
+          example: 404
+        ruta:
+          type: string
+          description: Ruta solicitada
+          example: /api/v1/postulaciones/9999
+        fecha:
+          type: string
+          format: date-time
+          example: '2026-12-02T10:15:30-05:00'
+        detalles:
+          type: array
+          description: Campos con problema, vacío si no aplica
+          items:
+            $ref: '#/components/schemas/DetalleError'
