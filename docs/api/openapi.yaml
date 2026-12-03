@@ -304,8 +304,7 @@ paths:
                     fecha: '2026-12-03T14:40:00Z'
                     responsable: Coordinación de la carrera
                     motivo: Documentación completa, pasa a revisión de la matriz
-                  - estadoAnterior: null
-                    estado: recibida
+                  - estado: recibida
                     fecha: '2026-12-02T15:15:30Z'
                     responsable: Sistema
                     motivo: null
@@ -629,14 +628,11 @@ components:
           example: Documentación completa, pasa a revisión de la matriz
     EntradaHistorial:
       type: object
+      description: Un cambio de estado. `estadoAnterior` no aparece en el envío inicial, que no tiene estado previo.
       required: [estado, fecha, responsable]
       properties:
         estadoAnterior:
-          type: string
-          nullable: true
-          enum: [recibida, en_revision, llamada_a_entrevista, evaluada, enviada_a_autoridades, null]
-          description: Estado previo al cambio; nulo en el envío inicial
-          example: recibida
+          $ref: '#/components/schemas/EstadoPostulacion'
         estado:
           $ref: '#/components/schemas/EstadoPostulacion'
         fecha:
