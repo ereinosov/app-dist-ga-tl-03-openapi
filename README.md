@@ -22,8 +22,15 @@ Repositorio: https://github.com/ereinosov/app-dist-ga-tl-03-openapi
 ```
 /docs/api/       openapi.yaml y colección de Postman (JSON)
 /docs/capturas/  capturas de la validación en Swagger Editor
-/docs/           .tex, .bib y PDF compilado
+/docs/           ga-tl-03.tex y su PDF compilado
 ```
+
+## Compilación del documento
+- Compilador: `pdflatex` (TeX Live o MiKTeX).
+- Archivo principal: `docs/ga-tl-03.tex`.
+- Comandos, desde la carpeta `docs/`: `pdflatex ga-tl-03.tex` y, después, `pdflatex ga-tl-03.tex` otra vez (la segunda pasada actualiza las referencias internas). El documento no usa bibliografía, así que no se ejecuta `biber`.
+- Dependencias: `babel` (con el idioma español), `lmodern`, `microtype`, `geometry`, `array`, `booktabs`, `url`, `hyperref` y `titlesec`.
+- Resultado: `docs/ga-tl-03.pdf`, de 2 páginas.
 
 ## Colección de Postman
 1. En Postman, importar `docs/api/postulaciones.postman_collection.json` y `docs/api/postulaciones.postman_environment.json`.
