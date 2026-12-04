@@ -24,3 +24,10 @@ Repositorio: https://github.com/ereinosov/app-dist-ga-tl-03-openapi
 /docs/capturas/  capturas de la validación en Swagger Editor
 /docs/           .tex, .bib y PDF compilado
 ```
+
+## Colección de Postman
+1. En Postman, importar `docs/api/postulaciones.postman_collection.json` y `docs/api/postulaciones.postman_environment.json`.
+2. Seleccionar el entorno «GA-TL-03 - local», que define `baseUrl` (`http://localhost:8083`) y `token`.
+3. Para probar contra un servicio en ejecución, pegar un JWT válido en `token`. Los ejemplos de respuesta guardados en cada request son los de `docs/api/openapi.yaml`.
+
+Captura de la colección importada, con el entorno seleccionado y un ejemplo de respuesta abierto: [`docs/capturas/postman-coleccion-importada.png`](docs/capturas/postman-coleccion-importada.png).
